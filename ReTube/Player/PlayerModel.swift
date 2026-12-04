@@ -42,7 +42,8 @@ final class PlayerModel: NSObject {
     @ObservationIgnored private var lastProgressSave = Date.distantPast
     @ObservationIgnored private var lastSkipped: SponsorSegment?
     @ObservationIgnored private var loadToken = UUID()
-    @ObservationIgnored private var triedFallback = false
+    @ObservationIgnored private var triedSources = Set<String>()
+    @ObservationIgnored private var failures: [String] = []
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private var onCellular = false
@@ -99,7 +100,7 @@ final class PlayerModel: NSObject {
         info = nil; localFile = nil; error = nil
         segments = []; votes = nil; myRating = nil; lastSkipped = nil
         currentTime = 0; duration = 0
-        triedFallback = false
+        triedSources = []; failures = []
         quality = preferredQuality
         loading = true
         isPresented = true
@@ -112,6 +113,7 @@ final class PlayerModel: NSObject {
                 let info = try await StreamResolver.resolve(videoId: video.id, purpose: .playback, invidiousInstance: s.invidiousInstance)
                 guard token == loadToken else { return }
                 self.info = info
+                triedSources.insert(info.source)
                 // Fill in details the list didn't have.
                 var v = video
                 if v.title.isEmpty { v.title = info.title }
@@ -246,25 +248,24 @@ final class PlayerModel: NSObject {
     }
 
     private func itemFailed(_ msg: String) {
-        guard let v = current, localFile == nil else { error = msg; return }
-        // HLS sometimes gets refused — retry once with direct streams.
-        if !triedFallback, info?.hlsURL != nil {
-            triedFallback = true
-            let t = currentTime, token = loadToken
-            Task {
-                do {
-                    let alt = try await InnerTube.player(videoId: v.id, client: InnerTube.androidVR)
-                    guard token == loadToken else { return }
-                    var a = alt; a.hlsURL = nil
-                    info = a
-                    try await startItem(info: a, at: t)
-                } catch {
-                    if token == loadToken { self.error = "\(msg)\n\(error.localizedDescription)"; loading = false }
-                }
+        guard current != nil, localFile == nil, let failed = info else { error = msg; loading = false; return }
+        // YouTube refused this source's streams — move on to the next one.
+        failures.append("\(failed.source): \(msg)")
+        let t = currentTime, token = loadToken, id = failed.videoId
+        let skip = triedSources, inst = store.settings.invidiousInstance
+        loading = true
+        Task {
+            do {
+                let next = try await StreamResolver.resolve(videoId: id, purpose: .playback, invidiousInstance: inst, skipping: skip)
+                guard token == loadToken else { return }
+                triedSources.insert(next.source)
+                info = next
+                try await startItem(info: next, at: t)
+            } catch {
+                guard token == loadToken else { return }
+                self.error = (failures + [error.localizedDescription]).joined(separator: "\n")
+                loading = false
             }
-        } else {
-            error = msg
-            loading = false
         }
     }
 

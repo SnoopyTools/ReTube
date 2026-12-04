@@ -143,10 +143,14 @@ enum Invidious {
 enum StreamResolver {
     enum Purpose { case playback, download }
 
-    static func resolve(videoId: String, purpose: Purpose, invidiousInstance: String) async throws -> StreamInfo {
+    static func clients(for purpose: Purpose) -> [InnerTube.Client] {
+        purpose == .playback ? InnerTube.playbackClients : InnerTube.downloadClients
+    }
+
+    static func resolve(videoId: String, purpose: Purpose, invidiousInstance: String,
+                        skipping: Set<String> = []) async throws -> StreamInfo {
         var errors: [String] = []
-        let clients: [InnerTube.Client] = purpose == .playback ? [InnerTube.ios, InnerTube.androidVR] : [InnerTube.androidVR, InnerTube.ios]
-        for c in clients {
+        for c in clients(for: purpose) where !skipping.contains(c.name) {
             do {
                 let info = try await InnerTube.player(videoId: videoId, client: c)
                 if purpose == .download && info.formats.isEmpty { errors.append("\(c.name): only HLS available"); continue }
@@ -154,10 +158,10 @@ enum StreamResolver {
             } catch { errors.append(error.localizedDescription) }
         }
         let inst = invidiousInstance.trimmingCharacters(in: .whitespaces)
-        if !inst.isEmpty {
+        if !inst.isEmpty && !skipping.contains("Invidious") {
             do { return try await Invidious.streams(videoId: videoId, instance: inst) }
             catch { errors.append(error.localizedDescription) }
         }
-        throw ReTubeError.message("Couldn't get this video.\n" + errors.joined(separator: "\n"))
+        throw ReTubeError.message(errors.isEmpty ? "No more stream sources to try." : "Couldn't get this video.\n" + errors.joined(separator: "\n"))
     }
 }

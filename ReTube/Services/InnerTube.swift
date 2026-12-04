@@ -27,17 +27,27 @@ enum InnerTube {
         }
     }
 
-    /// iOS client — returns an HLS manifest (all qualities with audio) that AVPlayer plays natively.
+    /// visionOS client — direct stream URLs, no PO token or JS player needed (yt-dlp's first choice, late 2026).
+    static let visionOS = Client(
+        name: "VISIONOS", nameId: "101", version: "1.02",
+        userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+        extra: ["deviceMake": "Apple", "deviceModel": "RealityDevice17,1", "osName": "visionOS", "osVersion": "26.5.23O471"])
+
+    /// Android VR client — without a PO token only format 18 (360p muxed) and HLS are allowed.
+    static let androidVR = Client(
+        name: "ANDROID_VR", nameId: "28", version: "1.65.10",
+        userAgent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        extra: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L"])
+
+    /// iOS client — HLS manifest, but YouTube now wants a PO token for it, so it's tried last.
     static let ios = Client(
-        name: "IOS", nameId: "5", version: "20.10.4",
-        userAgent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        name: "IOS", nameId: "5", version: "21.26.4",
+        userAgent: "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
         extra: ["deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"])
 
-    /// Android VR client — returns direct, unciphered stream URLs (used for downloads and as a fallback).
-    static let androidVR = Client(
-        name: "ANDROID_VR", nameId: "28", version: "1.62.27",
-        userAgent: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
-        extra: ["deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L"])
+    /// Order to try clients in. Edit this when YouTube changes things.
+    static let playbackClients: [Client] = [visionOS, androidVR, ios]
+    static let downloadClients: [Client] = [visionOS, androidVR]
 
     /// Web client — used for search and channel pages.
     static let web = Client(
@@ -80,6 +90,9 @@ enum InnerTube {
                     contentLength: JSON.int64(f["contentLength"]),
                     qualityLabel: f["qualityLabel"] as? String))
             }
+        }
+        if client.name == "ANDROID_VR" {
+            formats = formats.filter { $0.itag == 18 }   // everything else needs a PO token now
         }
         let hls = (streaming["hlsManifestUrl"] as? String).flatMap(URL.init(string:))
         if hls == nil && formats.isEmpty {
