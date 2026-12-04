@@ -13,18 +13,22 @@ enum InnerTube {
         let userAgent: String
         let extra: JSONDict
 
-        func context(hl: String = "en", gl: String = "GB") -> JSONDict {
+        func context(hl: String = "en", gl: String = "GB", visitorData: String? = nil) -> JSONDict {
             var c: JSONDict = ["clientName": name, "clientVersion": version, "hl": hl, "gl": gl]
             for (k, v) in extra { c[k] = v }
+            if let visitorData { c["visitorData"] = visitorData }
             return ["client": c]
         }
 
-        var headers: [String: String] {
-            ["User-Agent": userAgent,
-             "X-YouTube-Client-Name": nameId,
-             "X-YouTube-Client-Version": version,
-             "Origin": "https://www.youtube.com"]
+        func headers(visitor: String?) -> [String: String] {
+            var h = ["User-Agent": userAgent,
+                     "X-YouTube-Client-Name": nameId,
+                     "X-YouTube-Client-Version": version,
+                     "Origin": "https://www.youtube.com"]
+            if let visitorData { h["X-Goog-Visitor-Id"] = visitorData }
+            return h
         }
+        var headers: [String: String] { headers(visitor: nil) }
     }
 
     /// visionOS client — direct stream URLs, no PO token or JS player needed (yt-dlp's first choice, late 2026).
@@ -55,18 +59,52 @@ enum InnerTube {
         userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15",
         extra: [:])
 
+    // MARK: Visitor ID
+    // YouTube answers "Sign in to confirm you're not a bot" to player requests that
+    // carry no visitor ID, even from a home connection. Get one and reuse it.
+
+    static func visitorData(forceNew: Bool = false) async -> String? {
+        let d = UserDefaults.standard
+        if !forceNew, let v = d.string(forKey: "yt.visitorData"),
+           let at = d.object(forKey: "yt.visitorDataAt") as? Date, Date().timeIntervalSince(at) < 3 * 86400 {
+            return v
+        }
+        let url = URL(string: base + "visitor_id?prettyPrint=false")!
+        guard let j = try? await HTTP.json(.jsonPOST(url, body: ["context": web.context()], headers: web.headers)),
+              let v = JSON.dig(j, "responseContext", "visitorData") as? String, !v.isEmpty else {
+            return d.string(forKey: "yt.visitorData")
+        }
+        d.set(v, forKey: "yt.visitorData")
+        d.set(Date(), forKey: "yt.visitorDataAt")
+        return v
+    }
+
+    static func isBotCheck(_ e: Error) -> Bool {
+        let m = e.localizedDescription.lowercased()
+        return m.contains("not a bot") || m.contains("unusual traffic") || m.contains("http 429")
+    }
+
     // MARK: Player
 
     static func player(videoId: String, client: Client) async throws -> StreamInfo {
+        do {
+            return try await player(videoId: videoId, client: client, visitor: await visitorData())
+        } catch where isBotCheck(error) {
+            // Stale or flagged visitor ID — get a fresh one and try once more.
+            return try await player(videoId: videoId, client: client, visitor: await visitorData(forceNew: true))
+        }
+    }
+
+    private static func player(videoId: String, client: Client, visitor: String?) async throws -> StreamInfo {
         let url = URL(string: base + "player?prettyPrint=false")!
         let body: JSONDict = [
-            "context": client.context(),
+            "context": client.context(visitorData: visitor),
             "videoId": videoId,
             "contentCheckOk": true,
             "racyCheckOk": true,
             "playbackContext": ["contentPlaybackContext": ["html5Preference": "HTML5_PREF_WANTS"]]
         ]
-        let j = try await HTTP.json(.jsonPOST(url, body: body, headers: client.headers))
+        let j = try await HTTP.json(.jsonPOST(url, body: body, headers: client.headers(visitor: visitor)))
 
         let status = JSON.dig(j, "playabilityStatus", "status") as? String ?? "UNKNOWN"
         guard status == "OK" else {
