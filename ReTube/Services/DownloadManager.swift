@@ -35,7 +35,7 @@ final class DownloadManager {
     @ObservationIgnored private var running = false
     @ObservationIgnored private var cancelled = Set<UUID>()
 
-    static var folder: URL {
+    nonisolated static var folder: URL {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
