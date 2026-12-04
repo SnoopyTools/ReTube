@@ -25,7 +25,7 @@ enum InnerTube {
                      "X-YouTube-Client-Name": nameId,
                      "X-YouTube-Client-Version": version,
                      "Origin": "https://www.youtube.com"]
-            if let visitorData { h["X-Goog-Visitor-Id"] = visitorData }
+            if let visitor { h["X-Goog-Visitor-Id"] = visitor }
             return h
         }
         var headers: [String: String] { headers(visitor: nil) }
