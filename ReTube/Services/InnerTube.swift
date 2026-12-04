@@ -191,20 +191,51 @@ enum InnerTube {
 
     /// Newer YouTube layouts use "lockupViewModel" instead of videoRenderer.
     static func parseLockup(_ l: JSONDict) -> VideoItem? {
-        guard let id = l["contentId"] as? String, (l["contentType"] as? String)?.contains("VIDEO") ?? true else { return nil }
+        guard let id = l["contentId"] as? String, id.count == 11,
+              (l["contentType"] as? String)?.contains("VIDEO") ?? true else { return nil }
         let meta = JSON.dig(l, "metadata", "lockupMetadataViewModel") as? JSONDict
         let title = JSON.text(meta?["title"]) ?? ""
         var lines: [String] = []
         for row in JSON.dig(meta, "metadata", "contentMetadataViewModel", "metadataRows") as? [JSONDict] ?? [] {
             for part in row["metadataParts"] as? [JSONDict] ?? [] {
-                if let t = JSON.text(part["text"]) { lines.append(t) }
+                if let t = JSON.text(part["text"]), !t.isEmpty { lines.append(t) }
             }
         }
-        let badge = JSON.findAll("thumbnailBadgeViewModel", in: l).compactMap { $0["text"] as? String }.first
-        return VideoItem(id: id, title: title, author: "",
-                         publishedText: lines.first(where: { $0.contains("ago") }),
-                         durationText: badge,
-                         viewsText: lines.first(where: { $0.contains("view") }))
+        let views = lines.first { $0.contains("view") || $0.contains("watching") }
+        let ago = lines.first { $0.contains("ago") || $0.hasPrefix("Streamed") }
+        let author = lines.first { $0 != views && $0 != ago } ?? ""
+        let channelId = JSON.findAll("browseEndpoint", in: l["metadata"])
+            .compactMap { $0["browseId"] as? String }.first(where: isChannelId)
+        let badges = JSON.findAll("thumbnailBadgeViewModel", in: l).compactMap { $0["text"] as? String }
+        let isShort = JSON.findFirst("reelWatchEndpoint", in: l) != nil
+        return VideoItem(id: id, title: title, author: author, channelId: channelId,
+                         publishedText: ago, durationText: badges.first, viewsText: views, isShort: isShort)
+    }
+
+    // MARK: Related videos (the list beside a video on YouTube)
+
+    static func related(videoId: String) async throws -> [VideoItem] {
+        let url = URL(string: base + "next?prettyPrint=false")!
+        let visitor = await visitorData()
+        let body: JSONDict = ["context": web.context(visitorData: visitor), "videoId": videoId]
+        let j = try await HTTP.json(.jsonPOST(url, body: body, headers: web.headers(visitor: visitor)))
+        let secondary = JSON.dig(j, "contents", "twoColumnWatchNextResults", "secondaryResults") ?? j
+        var vids = JSON.findAll("compactVideoRenderer", in: secondary).compactMap(parseCompact)
+        vids += JSON.findAll("lockupViewModel", in: secondary).compactMap(parseLockup)
+        vids += JSON.findAll("videoRenderer", in: secondary).compactMap(parseVideoRenderer)
+        return dedupe(vids).filter { $0.id != videoId }
+    }
+
+    static func parseCompact(_ v: JSONDict) -> VideoItem? {
+        guard let id = v["videoId"] as? String else { return nil }
+        let runs = JSON.dig(v, "longBylineText", "runs") as? [JSONDict] ?? JSON.dig(v, "shortBylineText", "runs") as? [JSONDict] ?? []
+        return VideoItem(
+            id: id, title: JSON.text(v["title"]) ?? "",
+            author: runs.first?["text"] as? String ?? "",
+            channelId: JSON.dig(runs.first, "navigationEndpoint", "browseEndpoint", "browseId") as? String,
+            publishedText: JSON.text(v["publishedTimeText"]),
+            durationText: JSON.text(v["lengthText"]),
+            viewsText: JSON.text(v["shortViewCountText"]) ?? JSON.text(v["viewCountText"]))
     }
 
     // MARK: Channel

@@ -81,6 +81,7 @@ struct Avatar: View {
 struct VideoCard: View {
     let video: VideoItem
     var queue: [VideoItem] = []
+    var suggestion = false
     @Environment(AppStore.self) private var store
 
     var body: some View {
@@ -101,7 +102,14 @@ struct VideoCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu { VideoMenu(video: video) }
+        .contextMenu {
+            VideoMenu(video: video)
+            if suggestion {
+                Divider()
+                Button { HomeModel.shared.hide(video) } label: { Label("Not interested", systemImage: "hand.thumbsdown") }
+                Button { HomeModel.shared.hideChannel(video) } label: { Label("Don't suggest this channel", systemImage: "person.crop.circle.badge.minus") }
+            }
+        }
     }
 
     private var upNext: [VideoItem] {

@@ -3,7 +3,7 @@ import SwiftUI
 struct FeedView: View {
     @Environment(AppStore.self) private var store
     @State private var showImport = false
-    @State private var filterChannel: Channel?
+    @State private var showChannels = false
 
     var body: some View {
         Group {
@@ -13,9 +13,12 @@ struct FeedView: View {
                 feedList
             }
         }
-        .navigationTitle("ReTube")
+        .navigationTitle("Subscriptions")
         .toolbar {
             if !store.subscriptions.isEmpty {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showChannels = true } label: { Label("Channels", systemImage: "person.2.fill") }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     if store.feedLoading { ProgressView() }
                     else { Button { Task { await store.refreshFeed() } } label: { Image(systemName: "arrow.clockwise") } }
@@ -23,6 +26,10 @@ struct FeedView: View {
             }
         }
         .sheet(isPresented: $showImport) { NavigationStack { ImportView() } }
+        .sheet(isPresented: $showChannels) {
+            NavigationStack { ChannelsSheet().withDestinations() }
+                .environment(AppStore.shared).environment(GoogleAccount.shared)
+        }
         .task {
             if store.feedUpdated == nil || Date().timeIntervalSince(store.feedUpdated!) > 15 * 60 {
                 await store.refreshFeed()
@@ -30,16 +37,11 @@ struct FeedView: View {
         }
     }
 
-    private var videos: [VideoItem] {
-        let v = store.visibleFeed
-        guard let f = filterChannel else { return v }
-        return v.filter { $0.channelId == f.id }
-    }
+    private var videos: [VideoItem] { store.visibleFeed }
 
     private var feedList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18, pinnedViews: []) {
-                channelStrip
                 if store.feed.isEmpty && store.feedLoading {
                     ProgressView("Loading \(store.subscriptions.count) channels…").frame(maxWidth: .infinity).padding(.top, 60)
                 }
@@ -58,36 +60,6 @@ struct FeedView: View {
         }
         .refreshable { await store.refreshFeed() }
         .oledBackground()
-    }
-
-    private var channelStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 14) {
-                Button { filterChannel = nil } label: {
-                    VStack(spacing: 4) {
-                        ZStack {
-                            Circle().fill(filterChannel == nil ? Color.red : Color.secondary.opacity(0.2))
-                            Image(systemName: "square.grid.2x2.fill").foregroundStyle(filterChannel == nil ? .white : .primary)
-                        }.frame(width: 52, height: 52)
-                        Text("All").font(.caption2).lineLimit(1)
-                    }.frame(width: 60)
-                }
-                ForEach(store.subscriptions) { c in
-                    Button { filterChannel = filterChannel?.id == c.id ? nil : c } label: {
-                        VStack(spacing: 4) {
-                            Avatar(url: c.avatarURL, name: c.name, size: 52)
-                                .overlay(Circle().stroke(Color.red, lineWidth: filterChannel?.id == c.id ? 3 : 0))
-                            Text(c.name).font(.caption2).lineLimit(1)
-                        }.frame(width: 60)
-                    }
-                    .contextMenu {
-                        NavigationLink(value: c) { Label("Open channel", systemImage: "person.crop.square") }
-                    }
-                }
-            }
-            .padding(.horizontal)
-            .buttonStyle(.plain)
-        }
     }
 
     private var emptyState: some View {

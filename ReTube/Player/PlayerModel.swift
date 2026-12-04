@@ -137,6 +137,18 @@ final class PlayerModel: NSObject {
             guard token == loadToken else { return }
             segments = sg; votes = vt
         }
+        if self.queue.isEmpty {
+            // Nothing queued from a list: use YouTube's related videos as Up next.
+            Task {
+                let rel = (try? await InnerTube.related(videoId: video.id)) ?? []
+                guard token == loadToken, self.queue.isEmpty else { return }
+                let st = store
+                self.queue = Array(rel.filter { v in
+                    !st.hiddenVideos.contains(v.id) && !(st.settings.hideShorts && v.isShort)
+                        && !(v.channelId.map { st.hiddenChannels.contains($0) } ?? false)
+                }.prefix(20))
+            }
+        }
         if GoogleAccount.shared.isSignedIn {
             Task {
                 let r = await GoogleAccount.shared.rating(videoId: video.id)

@@ -61,6 +61,8 @@ struct Backup: Codable {
     var watchLater: [VideoItem]?
     var progress: [String: Double]
     var settings: AppSettings
+    var hiddenVideos: [String]?
+    var hiddenChannels: [String]?
 }
 
 @MainActor
@@ -73,6 +75,8 @@ final class AppStore {
     var watchLater: [VideoItem] = [] { didSet { scheduleSave() } }
     var progress: [String: Double] = [:] { didSet { scheduleSave() } }
     var settings = AppSettings() { didSet { scheduleSave() } }
+    var hiddenVideos: Set<String> = [] { didSet { scheduleSave() } }
+    var hiddenChannels: Set<String> = [] { didSet { scheduleSave() } }
 
     // Feed (cached separately, not part of backups)
     var feed: [VideoItem] = []
@@ -108,10 +112,13 @@ final class AppStore {
         watchLater = b.watchLater ?? []
         progress = b.progress
         settings = b.settings
+        hiddenVideos = Set(b.hiddenVideos ?? [])
+        hiddenChannels = Set(b.hiddenChannels ?? [])
     }
 
     var backup: Backup {
-        Backup(subscriptions: subscriptions, history: history, watchLater: watchLater, progress: progress, settings: settings)
+        Backup(subscriptions: subscriptions, history: history, watchLater: watchLater, progress: progress, settings: settings,
+               hiddenVideos: Array(hiddenVideos), hiddenChannels: Array(hiddenChannels))
     }
 
     private func scheduleSave() {

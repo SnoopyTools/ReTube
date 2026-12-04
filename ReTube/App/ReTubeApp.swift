@@ -38,6 +38,9 @@ struct ContentView: View {
     var body: some View {
         @Bindable var player = player
         TabView {
+            NavigationStack { HomeView().withDestinations() }
+                .withMiniPlayer()
+                .tabItem { Label("Home", systemImage: "house.fill") }
             NavigationStack { FeedView().withDestinations() }
                 .withMiniPlayer()
                 .tabItem { Label("Subscriptions", systemImage: "play.rectangle.on.rectangle") }
