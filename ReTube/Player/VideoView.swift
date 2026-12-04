@@ -1,0 +1,297 @@
+import SwiftUI
+import AVKit
+
+struct PlayerSurface: UIViewControllerRepresentable {
+    let model: PlayerModel
+    let autoPiP: Bool
+
+    func makeUIViewController(context: Context) -> AVPlayerViewController {
+        // Reuse one controller so picture-in-picture survives closing the sheet.
+        let vc = model.controller ?? AVPlayerViewController()
+        vc.player = model.player
+        vc.delegate = model
+        vc.allowsPictureInPicturePlayback = true
+        vc.canStartPictureInPictureAutomaticallyFromInline = autoPiP
+        vc.updatesNowPlayingInfoCenter = false
+        vc.entersFullScreenWhenPlaybackBegins = false
+        vc.exitsFullScreenWhenPlaybackEnds = true
+        vc.speeds = PlayerModel.speeds.map { AVPlaybackSpeed(rate: Float($0), localizedName: speedLabel($0)) }
+        model.controller = vc
+        return vc
+    }
+
+    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
+        vc.canStartPictureInPictureAutomaticallyFromInline = autoPiP
+        if vc.player == nil && UIApplication.shared.applicationState != .background { vc.player = model.player }
+    }
+}
+
+func speedLabel(_ s: Double) -> String {
+    s == floor(s) ? "\(Int(s))×" : "\(s)×".replacingOccurrences(of: "0.", with: ".")
+}
+
+struct VideoView: View {
+    @Environment(PlayerModel.self) private var player
+    @Environment(AppStore.self) private var store
+    @Environment(DownloadManager.self) private var downloads
+    @Environment(GoogleAccount.self) private var account
+    @Environment(\.dismiss) private var dismiss
+    @State private var showDescription = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Color.black
+                PlayerSurface(model: player, autoPiP: store.settings.autoPiP)
+                if player.loading && player.error == nil {
+                    ProgressView().tint(.white).controlSize(.large)
+                }
+                if let toast = player.toast {
+                    VStack {
+                        Spacer()
+                        Text(toast).font(.footnote.weight(.semibold))
+                            .padding(.horizontal, 12).padding(.vertical, 7)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.bottom, 48)
+                    }
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                }
+            }
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .animation(.easeInOut, value: player.toast)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if let err = player.error { errorBox(err) }
+                    if let v = player.current {
+                        header(v)
+                        actions(v)
+                        if !player.segments.isEmpty { sponsorList }
+                        if let d = player.info?.description, !d.isEmpty { description(d) }
+                        if !player.queue.isEmpty { upNext }
+                    }
+                }
+                .padding()
+            }
+        }
+        .oledBackground()
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { dismiss() } label: { Image(systemName: "chevron.down") }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { player.close() } label: { Image(systemName: "xmark") }
+            }
+        }
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func errorBox(_ err: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Playback problem", systemImage: "exclamationmark.triangle.fill").font(.headline).foregroundStyle(.orange)
+            Text(err).font(.caption.monospaced()).textSelection(.enabled)
+            HStack {
+                Button("Try again") { if let v = player.current { let q = player.queue; player.current = nil; player.play(v, queue: q) } }
+                    .buttonStyle(.borderedProminent)
+                Button("Copy error") { UIPasteboard.general.string = err }.buttonStyle(.bordered)
+            }
+        }
+        .padding()
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func header(_ v: VideoItem) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(v.title.isEmpty ? (player.info?.title ?? "Loading…") : v.title).font(.headline)
+            HStack(spacing: 12) {
+                if let views = player.info?.viewCount ?? player.votes?.viewCount { Text(formatViews(views)) }
+                if let src = player.info?.source { Text("via \(src)").foregroundStyle(.tertiary) }
+                if player.localFile != nil { Label("Offline", systemImage: "arrow.down.circle.fill") }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+
+            if let cid = v.channelId ?? player.info?.channelId {
+                let ch = store.subscriptions.first { $0.id == cid } ?? Channel(id: cid, name: v.author.isEmpty ? (player.info?.author ?? "") : v.author)
+                HStack {
+                    NavigationLink(value: ch) {
+                        HStack(spacing: 10) {
+                            Avatar(url: ch.avatarURL, name: ch.name, size: 34)
+                            Text(ch.name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                    SubscribeButton(channel: ch)
+                }
+            }
+        }
+    }
+
+    private func actions(_ v: VideoItem) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                likePill(v)
+                Menu {
+                    ForEach(PlayerModel.speeds, id: \.self) { s in
+                        Button { player.setSpeed(s) } label: {
+                            if s == player.speed { Label(speedLabel(s), systemImage: "checkmark") } else { Text(speedLabel(s)) }
+                        }
+                    }
+                } label: { pill(speedLabel(player.speed), "gauge.with.dots.needle.33percent") }
+
+                if player.localFile == nil {
+                    Menu {
+                        ForEach(player.qualityOptions) { q in
+                            Button { player.setQuality(q) } label: {
+                                if q == player.quality { Label(q.label, systemImage: "checkmark") } else { Text(q.label) }
+                            }
+                        }
+                    } label: { pill(player.quality.label, "slider.horizontal.3") }
+
+                    Menu {
+                        ForEach([QualityChoice.p1080, .p720, .p480, .p360], id: \.self) { q in
+                            Button("Video \(q.label)") { DownloadManager.shared.enqueue(v, kind: .video, quality: q); player.showToast("Download started") }
+                        }
+                        Button("Audio only") { DownloadManager.shared.enqueue(v, kind: .audio, quality: .auto); player.showToast("Download started") }
+                    } label: { pill(downloads.isDownloaded(v.id) != nil ? "Saved" : "Download", "arrow.down.circle") }
+                }
+
+                Button { store.toggleWatchLater(v) } label: {
+                    pill("Later", store.watchLater.contains { $0.id == v.id } ? "clock.fill" : "clock")
+                }
+                ShareLink(item: v.watchURL) { pill("Share", "square.and.arrow.up") }
+                Button {
+                    UIPasteboard.general.url = URL(string: "https://youtu.be/\(v.id)?t=\(Int(player.currentTime))")
+                    player.showToast("Link at \(formatDuration(player.currentTime)) copied")
+                } label: { pill("Copy @time", "link") }
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    @ViewBuilder
+    private func likePill(_ v: VideoItem) -> some View {
+        let likes = player.votes?.likes.map(formatCount) ?? "Like"
+        let dislikes = player.votes?.dislikes.map(formatCount)
+        HStack(spacing: 0) {
+            Button {
+                guard account.isSignedIn else { player.showToast("Sign in to Google in Settings to like"); return }
+                let new = player.myRating == "like" ? "none" : "like"
+                Task {
+                    do { try await account.rate(videoId: v.id, rating: new); player.myRating = new }
+                    catch { player.showToast(error.localizedDescription) }
+                }
+            } label: {
+                Label(likes, systemImage: player.myRating == "like" ? "hand.thumbsup.fill" : "hand.thumbsup")
+                    .padding(.leading, 12).padding(.trailing, 8)
+            }
+            if store.settings.showDislikes, let dislikes {
+                Divider().frame(height: 18)
+                Label(dislikes, systemImage: "hand.thumbsdown")
+                    .padding(.leading, 8).padding(.trailing, 12)
+            }
+        }
+        .font(.footnote.weight(.medium))
+        .frame(height: 34)
+        .background(Color.secondary.opacity(0.15), in: Capsule())
+    }
+
+    private func pill(_ text: String, _ icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.footnote.weight(.medium))
+            .padding(.horizontal, 12).frame(height: 34)
+            .background(Color.secondary.opacity(0.15), in: Capsule())
+    }
+
+    private var sponsorList: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("SponsorBlock — skipping \(player.segments.count) segment\(player.segments.count == 1 ? "" : "s")", systemImage: "forward.end.alt")
+                .font(.subheadline.weight(.semibold))
+            if player.duration > 0 {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.secondary.opacity(0.2))
+                        ForEach(player.segments, id: \.self) { s in
+                            Rectangle().fill(Color.green)
+                                .frame(width: max(2, g.size.width * (s.end - s.start) / player.duration))
+                                .offset(x: g.size.width * s.start / player.duration)
+                        }
+                        Rectangle().fill(Color.red).frame(width: 2).offset(x: g.size.width * min(player.progressFraction, 1))
+                    }
+                }
+                .frame(height: 6).clipShape(Capsule())
+            }
+            ForEach(player.segments, id: \.self) { s in
+                Button { player.seek(to: s.start) } label: {
+                    HStack {
+                        Text(SponsorBlock.name(for: s.category))
+                        Spacer()
+                        Text("\(formatDuration(s.start)) – \(formatDuration(s.end))").monospacedDigit()
+                    }
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func description(_ d: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(LocalizedStringKey(d))   // makes links tappable
+                .font(.footnote)
+                .lineLimit(showDescription ? nil : 4)
+                .textSelection(.enabled)
+            Button(showDescription ? "Show less" : "Show more") { withAnimation { showDescription.toggle() } }
+                .font(.footnote.weight(.semibold))
+        }
+        .padding(12)
+        .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var upNext: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Up next").font(.headline)
+                Spacer()
+                Button { player.playNext() } label: { Label("Play next", systemImage: "forward.fill") }.font(.footnote)
+            }
+            ForEach(player.queue.prefix(20)) { v in VideoRow(video: v, queue: player.queue) }
+        }
+    }
+}
+
+struct SubscribeButton: View {
+    let channel: Channel
+    @Environment(AppStore.self) private var store
+    @Environment(GoogleAccount.self) private var account
+
+    var body: some View {
+        let subbed = store.isSubscribed(channel.id)
+        Button {
+            Self.toggle(channel, store: store, account: account)
+        } label: {
+            Text(subbed ? "Subscribed" : "Subscribe")
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 14).frame(height: 32)
+                .background(subbed ? Color.secondary.opacity(0.2) : Color.primary, in: Capsule())
+                .foregroundStyle(subbed ? Color.primary : Color(uiColor: .systemBackground))
+        }
+        .buttonStyle(.plain)
+    }
+
+    @MainActor
+    static func toggle(_ c: Channel, store: AppStore, account: GoogleAccount) {
+        let subbing = !store.isSubscribed(c.id)
+        if subbing { store.subscribe(c) } else { store.unsubscribe(c.id) }
+        guard account.isSignedIn, store.settings.syncToAccount else { return }
+        Task {
+            do {
+                if subbing { try await account.subscribe(channelId: c.id) } else { try await account.unsubscribe(channelId: c.id) }
+            } catch {
+                PlayerModel.shared.showToast("Saved locally — Google sync failed: \(error.localizedDescription)")
+            }
+        }
+    }
+}
