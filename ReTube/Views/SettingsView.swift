@@ -6,6 +6,14 @@ struct SettingsView: View {
     @Environment(GoogleAccount.self) private var account
     @State private var showImport = false
 
+    /// e.g. "1.0 (build 11)". CFBundleVersion is set to the CI run number at build time.
+    static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "1.0"
+        let build = info?["CFBundleVersion"] as? String ?? "1"
+        return "\(short) (build \(build))"
+    }
+
     var body: some View {
         @Bindable var store = store
         Form {
@@ -72,7 +80,7 @@ struct SettingsView: View {
             }
 
             Section("About") {
-                LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0")
+                LabeledContent("Version", value: Self.appVersion)
                 Link("Source on GitHub", destination: URL(string: "https://github.com/SnoopyTools/ReTube")!)
             }
         }

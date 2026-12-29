@@ -74,7 +74,7 @@ final class HomeModel {
                 let v = l[idx]
                 guard seen.insert(v.id).inserted, !watched.contains(v.id), !store.hiddenVideos.contains(v.id),
                       !(v.channelId.map { store.hiddenChannels.contains($0) } ?? false),
-                      !(store.settings.hideShorts && v.isShort) else { continue }
+                      !v.isShort else { continue }
                 out.append(v)
             }
             if !progressed { break }
@@ -101,6 +101,7 @@ final class HomeModel {
 struct HomeView: View {
     @Environment(AppStore.self) private var store
     @State private var home = HomeModel.shared
+    @State private var showSettings = false
 
     var body: some View {
         ScrollView {
@@ -128,6 +129,17 @@ struct HomeView: View {
         .refreshable { await home.refresh() }
         .oledBackground()
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
+            }
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack { SettingsView() }
+                .environment(AppStore.shared)
+                .environment(GoogleAccount.shared)
+                .preferredColorScheme(store.settings.oledBlack ? .dark : nil)
+        }
         .task { if home.needsRefresh { await home.refresh() } }
     }
 

@@ -206,8 +206,14 @@ final class AppStore {
 
     // MARK: Feed
 
+    /// Subscriptions feed with Shorts always removed — Shorts live in their own tab.
     var visibleFeed: [VideoItem] {
-        settings.hideShorts ? feed.filter { !$0.isShort } : feed
+        feed.filter { !$0.isShort }
+    }
+
+    /// Only the Shorts from the subscriptions feed, for the Shorts tab.
+    var shortsFeed: [VideoItem] {
+        feed.filter { $0.isShort }
     }
 
     /// "3 days ago" -> a date, so channel-page videos sort sensibly among the RSS ones.

@@ -28,6 +28,7 @@ jobs:
           xcodebuild -project ReTube.xcodeproj -scheme ReTube -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build > build.log 2>&1 || { grep -E "error:" build.log | sort -u | head -80; exit 1; }
           test -f build/Build/Products/Release-iphoneos/ReTube.app/ReTube

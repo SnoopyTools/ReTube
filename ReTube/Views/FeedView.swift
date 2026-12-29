@@ -4,6 +4,7 @@ struct FeedView: View {
     @Environment(AppStore.self) private var store
     @State private var showImport = false
     @State private var showChannels = false
+    @State private var showSettings = false
 
     var body: some View {
         Group {
@@ -19,11 +20,20 @@ struct FeedView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showChannels = true } label: { Label("Channels", systemImage: "person.2.fill") }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+            }
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if !store.subscriptions.isEmpty {
                     if store.feedLoading { ProgressView() }
                     else { Button { Task { await store.refreshFeed() } } label: { Image(systemName: "arrow.clockwise") } }
                 }
+                Button { showSettings = true } label: { Image(systemName: "gearshape") }
             }
+        }
+        .sheet(isPresented: $showSettings) {
+            NavigationStack { SettingsView() }
+                .environment(AppStore.shared)
+                .environment(GoogleAccount.shared)
+                .preferredColorScheme(store.settings.oledBlack ? .dark : nil)
         }
         .sheet(isPresented: $showImport) { NavigationStack { ImportView() } }
         .sheet(isPresented: $showChannels) {

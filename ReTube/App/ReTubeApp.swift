@@ -35,12 +35,17 @@ struct ContentView: View {
     @Environment(PlayerModel.self) private var player
     @Environment(AppStore.self) private var store
 
+    @State private var playerPath = NavigationPath()
+
     var body: some View {
         @Bindable var player = player
         TabView {
             NavigationStack { HomeView().withDestinations() }
                 .withMiniPlayer()
                 .tabItem { Label("Home", systemImage: "house.fill") }
+            NavigationStack { ShortsView().withDestinations() }
+                .withMiniPlayer()
+                .tabItem { Label("Shorts", systemImage: "play.square.stack.fill") }
             NavigationStack { FeedView().withDestinations() }
                 .withMiniPlayer()
                 .tabItem { Label("Subscriptions", systemImage: "play.rectangle.on.rectangle") }
@@ -50,19 +55,20 @@ struct ContentView: View {
             NavigationStack { LibraryView().withDestinations() }
                 .withMiniPlayer()
                 .tabItem { Label("Library", systemImage: "books.vertical") }
-            NavigationStack { SettingsView() }
-                .withMiniPlayer()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .tint(.red)
         .sheet(isPresented: $player.isPresented) {
-            NavigationStack { VideoView().withDestinations() }
+            NavigationStack(path: $playerPath) { VideoView().withDestinations() }
                 .presentationDragIndicator(.visible)
                 .environment(AppStore.shared)
                 .environment(PlayerModel.shared)
                 .environment(DownloadManager.shared)
                 .environment(GoogleAccount.shared)
                 .preferredColorScheme(store.settings.oledBlack ? .dark : nil)
+                // Jump back to the player whenever a new video starts, so tapping a
+                // channel's other videos plays them without needing "back".
+                .onChange(of: player.current?.id) { playerPath = NavigationPath() }
+                .onAppear { playerPath = NavigationPath() }
         }
     }
 }
