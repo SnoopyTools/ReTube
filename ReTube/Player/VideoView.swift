@@ -57,6 +57,17 @@ struct VideoView: View {
                     .transition(.opacity)
                     .allowsHitTesting(false)
                 }
+                // On-video controls to jump between videos.
+                HStack {
+                    if player.canGoBack {
+                        Button { player.playPrevious() } label: { skipOverlay("backward.end.fill") }
+                    }
+                    Spacer()
+                    if player.canGoNext {
+                        Button { player.playNext() } label: { skipOverlay("forward.end.fill") }
+                    }
+                }
+                .padding(.horizontal, 10)
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             .animation(.easeInOut, value: player.toast)
@@ -127,6 +138,14 @@ struct VideoView: View {
                 }
             }
         }
+    }
+
+    private func skipOverlay(_ icon: String) -> some View {
+        Image(systemName: icon)
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .background(.black.opacity(0.4), in: Circle())
     }
 
     private func transport(_ v: VideoItem) -> some View {

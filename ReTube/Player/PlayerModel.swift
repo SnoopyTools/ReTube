@@ -354,13 +354,14 @@ final class PlayerModel: NSObject {
         play(entry.video, queue: entry.queue, recordBack: false)
     }
 
-    /// Enter the system fullscreen player, rotated to landscape.
+    /// Enter the system fullscreen player, forced to landscape.
     func enterFullScreen() {
+        // Allow + request landscape first, so AVKit presents fullscreen already rotated.
+        applyOrientation(allowed: .landscape, rotateTo: .landscapeRight)
         if let vc = controller {
             let sel = NSSelectorFromString("enterFullScreenAnimated:completionHandler:")
             if vc.responds(to: sel) { vc.perform(sel, with: true, with: nil) }
         }
-        requestOrientation(.landscapeRight)
     }
 
     private func activeWindowScene() -> UIWindowScene? {
@@ -368,8 +369,14 @@ final class PlayerModel: NSObject {
         return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
     }
 
-    func requestOrientation(_ mask: UIInterfaceOrientationMask) {
-        activeWindowScene()?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+    /// Set which orientations the app permits, then force a rotation. Forcing only
+    /// works when the permitted set is narrowed, so we pin it (e.g. .landscape) and
+    /// restore the default afterwards.
+    func applyOrientation(allowed: UIInterfaceOrientationMask, rotateTo: UIInterfaceOrientationMask) {
+        AppDelegate.orientationMask = allowed
+        guard let scene = activeWindowScene() else { return }
+        scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: rotateTo)) { _ in }
     }
 
     func close() {
@@ -531,8 +538,8 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
 
     nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,
                                           willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
-        // Return to portrait when the user leaves fullscreen.
-        MainActor.assumeIsolated { requestOrientation(.portrait) }
+        // Restore free rotation and drop back to portrait when leaving fullscreen.
+        MainActor.assumeIsolated { applyOrientation(allowed: .allButUpsideDown, rotateTo: .portrait) }
     }
 
     nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,

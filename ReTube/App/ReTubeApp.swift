@@ -1,8 +1,20 @@
 import SwiftUI
 import AVFoundation
+import UIKit
+
+/// Lets the player force landscape for fullscreen while the rest of the app
+/// rotates freely. PlayerModel sets `orientationMask` and requests a rotation.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var orientationMask: UIInterfaceOrientationMask = .allButUpsideDown
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        AppDelegate.orientationMask
+    }
+}
 
 @main
 struct ReTubeApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = AppStore.shared
     @State private var player = PlayerModel.shared
     @State private var downloads = DownloadManager.shared
