@@ -8,9 +8,9 @@ struct PlayerSurface: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model: model) }
 
     func makeUIViewController(context: Context) -> AVPlayerViewController {
-        // Reuse one controller so picture-in-picture survives closing the sheet.
-        let isNew = model.controller == nil
-        let vc = model.controller ?? AVPlayerViewController()
+        // Fresh controller each time, sharing the one AVPlayer — so the player view can
+        // move between the inline and fullscreen layouts without reparent conflicts.
+        let vc = AVPlayerViewController()
         vc.player = model.player
         vc.delegate = model
         vc.allowsPictureInPicturePlayback = true
@@ -19,14 +19,12 @@ struct PlayerSurface: UIViewControllerRepresentable {
         vc.entersFullScreenWhenPlaybackBegins = false
         vc.exitsFullScreenWhenPlaybackEnds = true
         vc.speeds = PlayerModel.speeds.map { AVPlaybackSpeed(rate: Float($0), localizedName: speedLabel($0)) }
-        if isNew {
-            // A non-consuming tap lets us reveal our skip buttons in step with the
-            // system controls without swallowing taps meant for AVKit.
-            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
-            tap.delegate = context.coordinator
-            tap.cancelsTouchesInView = false
-            vc.view.addGestureRecognizer(tap)
-        }
+        // A non-consuming tap lets us reveal our skip buttons in step with the
+        // system controls without swallowing taps meant for AVKit.
+        let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+        tap.delegate = context.coordinator
+        tap.cancelsTouchesInView = false
+        vc.view.addGestureRecognizer(tap)
         model.controller = vc
         return vc
     }
@@ -57,48 +55,50 @@ struct VideoView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showDescription = false
     @State private var fullScreen = false
+    @State private var path = NavigationPath()
 
     var body: some View {
-        GeometryReader { geo in
-            VStack(spacing: 0) {
-                playerPane
-                    .frame(width: geo.size.width,
-                           height: fullScreen ? geo.size.height : geo.size.width * 9 / 16)
-                    .animation(.easeInOut, value: player.toast)
-                    .animation(.easeInOut, value: player.showSkipControls)
-
-                if !fullScreen {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            if let err = player.error { errorBox(err) }
-                            if let v = player.current {
-                                header(v)
-                                transport(v)
-                                actions(v)
-                                if !player.segments.isEmpty { sponsorList }
-                                if let d = player.info?.description, !d.isEmpty { description(d) }
-                                if !player.queue.isEmpty { upNext }
+        Group {
+            if fullScreen {
+                // No NavigationStack here — a plain rotated full-screen video, as SnoopTV does.
+                playerPane.ignoresSafeArea()
+            } else {
+                NavigationStack(path: $path) {
+                    VStack(spacing: 0) {
+                        playerPane.aspectRatio(16 / 9, contentMode: .fit)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                if let err = player.error { errorBox(err) }
+                                if let v = player.current {
+                                    header(v)
+                                    transport(v)
+                                    actions(v)
+                                    if !player.segments.isEmpty { sponsorList }
+                                    if let d = player.info?.description, !d.isEmpty { description(d) }
+                                    if !player.queue.isEmpty { upNext }
+                                }
                             }
+                            .padding()
                         }
-                        .padding()
                     }
+                    .oledBackground()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { dismiss() } label: { Image(systemName: "chevron.down") }
+                        }
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button { player.close() } label: { Image(systemName: "xmark") }
+                        }
+                    }
+                    .navigationBarTitleDisplayMode(.inline)
+                    .withDestinations()
                 }
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .oledBackground()
-        .ignoresSafeArea(edges: fullScreen ? .all : [])
         .statusBar(hidden: fullScreen)
-        .toolbar(fullScreen ? .hidden : .automatic, for: .navigationBar)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                Button { dismiss() } label: { Image(systemName: "chevron.down") }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { player.close() } label: { Image(systemName: "xmark") }
-            }
-        }
-        .navigationBarTitleDisplayMode(.inline)
+        .animation(.easeInOut, value: player.toast)
+        .animation(.easeInOut, value: player.showSkipControls)
+        .onChange(of: player.current?.id) { path = NavigationPath() }
         .onDisappear {
             if fullScreen { player.setOrientation(allow: .allButUpsideDown, rotateTo: .portrait) }
         }

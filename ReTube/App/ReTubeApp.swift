@@ -47,8 +47,6 @@ struct ContentView: View {
     @Environment(PlayerModel.self) private var player
     @Environment(AppStore.self) private var store
 
-    @State private var playerPath = NavigationPath()
-
     var body: some View {
         @Bindable var player = player
         TabView {
@@ -70,16 +68,12 @@ struct ContentView: View {
         }
         .tint(.red)
         .fullScreenCover(isPresented: $player.isPresented) {
-            NavigationStack(path: $playerPath) { VideoView().withDestinations() }
+            VideoView()
                 .environment(AppStore.shared)
                 .environment(PlayerModel.shared)
                 .environment(DownloadManager.shared)
                 .environment(GoogleAccount.shared)
                 .preferredColorScheme(store.settings.oledBlack ? .dark : nil)
-                // Jump back to the player whenever a new video starts, so tapping a
-                // channel's other videos plays them without needing "back".
-                .onChange(of: player.current?.id) { playerPath = NavigationPath() }
-                .onAppear { playerPath = NavigationPath() }
         }
     }
 }
