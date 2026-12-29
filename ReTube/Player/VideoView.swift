@@ -5,8 +5,11 @@ struct PlayerSurface: UIViewControllerRepresentable {
     let model: PlayerModel
     let autoPiP: Bool
 
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
     func makeUIViewController(context: Context) -> AVPlayerViewController {
         // Reuse one controller so picture-in-picture survives closing the sheet.
+        let isNew = model.controller == nil
         let vc = model.controller ?? AVPlayerViewController()
         vc.player = model.player
         vc.delegate = model
@@ -16,6 +19,14 @@ struct PlayerSurface: UIViewControllerRepresentable {
         vc.entersFullScreenWhenPlaybackBegins = false
         vc.exitsFullScreenWhenPlaybackEnds = true
         vc.speeds = PlayerModel.speeds.map { AVPlaybackSpeed(rate: Float($0), localizedName: speedLabel($0)) }
+        if isNew {
+            // A non-consuming tap lets us reveal our skip buttons in step with the
+            // system controls without swallowing taps meant for AVKit.
+            let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
+            tap.delegate = context.coordinator
+            tap.cancelsTouchesInView = false
+            vc.view.addGestureRecognizer(tap)
+        }
         model.controller = vc
         return vc
     }
@@ -23,6 +34,14 @@ struct PlayerSurface: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {
         vc.canStartPictureInPictureAutomaticallyFromInline = autoPiP
         if vc.player == nil && UIApplication.shared.applicationState != .background { vc.player = model.player }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        let model: PlayerModel
+        init(model: PlayerModel) { self.model = model }
+        @objc func handleTap() { MainActor.assumeIsolated { model.toggleSkipControls() } }
+        func gestureRecognizer(_ g: UIGestureRecognizer,
+                               shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
     }
 }
 
@@ -57,20 +76,25 @@ struct VideoView: View {
                     .transition(.opacity)
                     .allowsHitTesting(false)
                 }
-                // On-video controls to jump between videos.
-                HStack {
-                    if player.canGoBack {
-                        Button { player.playPrevious() } label: { skipOverlay("backward.end.fill") }
+                // On-video controls to jump between videos — shown only while the
+                // player controls are up (tap the video), then auto-hidden.
+                if player.showSkipControls {
+                    HStack {
+                        if player.canGoBack {
+                            Button { player.playPrevious() } label: { skipOverlay("backward.end.fill") }
+                        }
+                        Spacer()
+                        if player.canGoNext {
+                            Button { player.playNext() } label: { skipOverlay("forward.end.fill") }
+                        }
                     }
-                    Spacer()
-                    if player.canGoNext {
-                        Button { player.playNext() } label: { skipOverlay("forward.end.fill") }
-                    }
+                    .padding(.horizontal, 10)
+                    .transition(.opacity)
                 }
-                .padding(.horizontal, 10)
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             .animation(.easeInOut, value: player.toast)
+            .animation(.easeInOut, value: player.showSkipControls)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -149,15 +173,11 @@ struct VideoView: View {
     }
 
     private func transport(_ v: VideoItem) -> some View {
-        HStack(spacing: 8) {
-            Button { player.playPrevious() } label: { pill("Previous", "backward.end.fill") }
-                .disabled(!player.canGoBack)
-            Button { player.playNext() } label: { pill("Next", "forward.end.fill") }
-                .disabled(!player.canGoNext)
-            Spacer()
+        HStack {
             Button { player.enterFullScreen() } label: {
                 pill("Fullscreen", "arrow.up.left.and.arrow.down.right")
             }
+            Spacer()
         }
         .buttonStyle(.plain)
     }
