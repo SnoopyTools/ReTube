@@ -108,9 +108,6 @@ struct HomeView: View {
                 if !continueWatching.isEmpty {
                     shelf("Continue watching", continueWatching)
                 }
-                if !newFromSubs.isEmpty {
-                    shelf("New from your subscriptions", newFromSubs)
-                }
                 HStack {
                     Text("For you").font(.title3.weight(.bold))
                     Spacer()
@@ -130,17 +127,12 @@ struct HomeView: View {
         }
         .refreshable { await home.refresh() }
         .oledBackground()
-        .navigationTitle("Home")
+        .navigationBarTitleDisplayMode(.inline)
         .task { if home.needsRefresh { await home.refresh() } }
     }
 
     private var continueWatching: [VideoItem] {
         store.history.prefix(30).filter { (store.progress[$0.id] ?? 0) > 10 }.prefix(10).map(\.video)
-    }
-
-    private var newFromSubs: [VideoItem] {
-        let watched = Set(store.history.map(\.id))
-        return Array(store.visibleFeed.filter { !watched.contains($0.id) }.prefix(12))
     }
 
     private func shelf(_ title: String, _ videos: [VideoItem]) -> some View {

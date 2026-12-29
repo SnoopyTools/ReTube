@@ -13,7 +13,7 @@ struct FeedView: View {
                 feedList
             }
         }
-        .navigationTitle("Subscriptions")
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !store.subscriptions.isEmpty {
                 ToolbarItem(placement: .topBarLeading) {
