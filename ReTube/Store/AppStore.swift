@@ -210,6 +210,16 @@ final class AppStore {
         settings.hideShorts ? feed.filter { !$0.isShort } : feed
     }
 
+    /// "3 days ago" -> a date, so channel-page videos sort sensibly among the RSS ones.
+    private static func approximateDate(_ text: String?) -> Date? {
+        guard let text, let r = text.range(of: #"\d+ (second|minute|hour|day|week|month|year)"#, options: .regularExpression) else { return nil }
+        let parts = text[r].split(separator: " ")
+        let units: [Substring: Double] = ["second": 1, "minute": 60, "hour": 3600, "day": 86400,
+                                          "week": 604800, "month": 2_629_800, "year": 31_557_600]
+        guard let n = Double(parts[0]), let unit = units[parts[1]] else { return nil }
+        return Date(timeIntervalSinceNow: -n * unit)
+    }
+
     func refreshFeed() async {
         guard !feedLoading, !subscriptions.isEmpty else { return }
         feedLoading = true
@@ -217,6 +227,7 @@ final class AppStore {
         let subs = subscriptions
         var all: [VideoItem] = []
         var errors: [String] = []
+        var failed: [Channel] = []
         await withTaskGroup(of: (Channel, Result<[VideoItem], Error>).self) { group in
             var iterator = subs.makeIterator()
             func addNext() {
@@ -227,14 +238,32 @@ final class AppStore {
                     }
                 }
             }
-            for _ in 0..<8 { addNext() }
+            for _ in 0..<6 { addNext() }
             while let res = await group.next() {
                 let (c, r) = res
                 switch r {
                 case .success(let v): all.append(contentsOf: v)
-                case .failure(let e): errors.append("\(c.name): \(e.localizedDescription)")
+                case .failure: failed.append(c)
                 }
                 addNext()
+            }
+        }
+        // YouTube often refuses some RSS requests when many arrive together. Go back over those
+        // one at a time, then try the channel page, and failing that keep what we had before.
+        for c in failed {
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+                all.append(contentsOf: try await ChannelRSS.videos(channelId: c.id).videos)
+                continue
+            } catch {}
+            let old = feed.filter { $0.channelId == c.id }
+            do {
+                var v = Array(try await InnerTube.channel(c.id).videos.prefix(15))
+                for i in v.indices { v[i].published = Self.approximateDate(v[i].publishedText) }
+                all.append(contentsOf: v.isEmpty ? old : v)
+            } catch {
+                all.append(contentsOf: old)
+                errors.append("\(c.name): \(error.localizedDescription)")
             }
         }
         all.sort { ($0.published ?? .distantPast) > ($1.published ?? .distantPast) }

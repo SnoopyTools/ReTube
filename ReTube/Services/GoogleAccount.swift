@@ -166,20 +166,30 @@ final class GoogleAccount: NSObject {
         }
     }
 
+    /// YouTube's subscription list can skip channels between pages, more so with large lists.
+    /// Each sort order skips different ones, so read all three and combine them.
     func fetchSubscriptions() async throws -> [Channel] {
         var out: [Channel] = []
-        var page: String?
-        repeat {
-            var q = ["part": "snippet", "mine": "true", "maxResults": "50", "order": "alphabetical"]
-            if let page { q["pageToken"] = page }
-            let j = try await api("subscriptions", query: q)
-            for item in j["items"] as? [JSONDict] ?? [] {
-                guard let id = JSON.dig(item, "snippet", "resourceId", "channelId") as? String else { continue }
-                out.append(Channel(id: id, name: JSON.dig(item, "snippet", "title") as? String ?? id,
-                                   avatarURL: JSON.dig(item, "snippet", "thumbnails", "default", "url") as? String))
+        var seen = Set<String>()
+        for (n, order) in ["alphabetical", "relevance", "unread"].enumerated() {
+            do {
+                var page: String?
+                repeat {
+                    var q = ["part": "snippet", "mine": "true", "maxResults": "50", "order": order]
+                    if let page { q["pageToken"] = page }
+                    let j = try await api("subscriptions", query: q)
+                    for item in j["items"] as? [JSONDict] ?? [] {
+                        guard let id = JSON.dig(item, "snippet", "resourceId", "channelId") as? String,
+                              seen.insert(id).inserted else { continue }
+                        out.append(Channel(id: id, name: JSON.dig(item, "snippet", "title") as? String ?? id,
+                                           avatarURL: JSON.dig(item, "snippet", "thumbnails", "default", "url") as? String))
+                    }
+                    page = j["nextPageToken"] as? String
+                } while page != nil
+            } catch {
+                if n == 0 { throw error }   // the extra passes are a bonus
             }
-            page = j["nextPageToken"] as? String
-        } while page != nil
+        }
         return out
     }
 
