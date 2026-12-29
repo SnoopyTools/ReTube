@@ -154,6 +154,12 @@ final class AppStore {
 
     func isSubscribed(_ id: String) -> Bool { subscriptions.contains { $0.id == id } }
 
+    /// The channel's logo, if we know it (subscribed channels carry one).
+    func channelAvatar(_ id: String?) -> String? {
+        guard let id else { return nil }
+        return subscriptions.first { $0.id == id }?.avatarURL
+    }
+
     func subscribe(_ c: Channel) {
         if let i = subscriptions.firstIndex(where: { $0.id == c.id }) {
             if subscriptions[i].avatarURL == nil, c.avatarURL != nil { subscriptions[i].avatarURL = c.avatarURL }

@@ -91,6 +91,7 @@ struct VideoCard: View {
             VStack(alignment: .leading, spacing: 8) {
                 Thumbnail(url: video.thumbnailURL, duration: video.isShort ? "SHORT" : video.durationText, progress: progress)
                 HStack(alignment: .top, spacing: 10) {
+                    Avatar(url: store.channelAvatar(video.channelId), name: video.author, size: 38)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(video.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                             .foregroundStyle(.primary).multilineTextAlignment(.leading)
@@ -98,6 +99,8 @@ struct VideoCard: View {
                     }
                     Spacer(minLength: 0)
                 }
+                .padding(10)
+                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
             }
             .contentShape(Rectangle())
         }

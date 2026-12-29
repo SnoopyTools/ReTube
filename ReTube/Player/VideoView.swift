@@ -56,62 +56,40 @@ struct VideoView: View {
     @Environment(GoogleAccount.self) private var account
     @Environment(\.dismiss) private var dismiss
     @State private var showDescription = false
+    @State private var fullScreen = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                PlayerSurface(model: player, autoPiP: store.settings.autoPiP)
-                if player.loading && player.error == nil {
-                    ProgressView().tint(.white).controlSize(.large)
-                }
-                if let toast = player.toast {
-                    VStack {
-                        Spacer()
-                        Text(toast).font(.footnote.weight(.semibold))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(.ultraThinMaterial, in: Capsule())
-                            .padding(.bottom, 48)
-                    }
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-                }
-                // On-video controls to jump between videos — shown only while the
-                // player controls are up (tap the video), then auto-hidden.
-                if player.showSkipControls {
-                    HStack {
-                        if player.canGoBack {
-                            Button { player.playPrevious() } label: { skipOverlay("backward.end.fill") }
-                        }
-                        Spacer()
-                        if player.canGoNext {
-                            Button { player.playNext() } label: { skipOverlay("forward.end.fill") }
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .transition(.opacity)
-                }
-            }
-            .aspectRatio(16 / 9, contentMode: .fit)
-            .animation(.easeInOut, value: player.toast)
-            .animation(.easeInOut, value: player.showSkipControls)
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                playerPane
+                    .frame(width: geo.size.width,
+                           height: fullScreen ? geo.size.height : geo.size.width * 9 / 16)
+                    .animation(.easeInOut, value: player.toast)
+                    .animation(.easeInOut, value: player.showSkipControls)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if let err = player.error { errorBox(err) }
-                    if let v = player.current {
-                        header(v)
-                        transport(v)
-                        actions(v)
-                        if !player.segments.isEmpty { sponsorList }
-                        if let d = player.info?.description, !d.isEmpty { description(d) }
-                        if !player.queue.isEmpty { upNext }
+                if !fullScreen {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            if let err = player.error { errorBox(err) }
+                            if let v = player.current {
+                                header(v)
+                                transport(v)
+                                actions(v)
+                                if !player.segments.isEmpty { sponsorList }
+                                if let d = player.info?.description, !d.isEmpty { description(d) }
+                                if !player.queue.isEmpty { upNext }
+                            }
+                        }
+                        .padding()
                     }
                 }
-                .padding()
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
         .oledBackground()
+        .ignoresSafeArea(edges: fullScreen ? .all : [])
+        .statusBar(hidden: fullScreen)
+        .toolbar(fullScreen ? .hidden : .automatic, for: .navigationBar)
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { dismiss() } label: { Image(systemName: "chevron.down") }
@@ -121,6 +99,68 @@ struct VideoView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            if fullScreen { player.setOrientation(allow: .allButUpsideDown, rotateTo: .portrait) }
+        }
+    }
+
+    private func setFullScreen(_ on: Bool) {
+        fullScreen = on
+        player.setOrientation(allow: on ? .landscape : .allButUpsideDown,
+                              rotateTo: on ? .landscapeRight : .portrait)
+    }
+
+    private var playerPane: some View {
+        ZStack {
+            Color.black
+            PlayerSurface(model: player, autoPiP: store.settings.autoPiP)
+            if player.loading && player.error == nil {
+                ProgressView().tint(.white).controlSize(.large)
+            }
+            if let toast = player.toast {
+                VStack {
+                    Spacer()
+                    Text(toast).font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 48)
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+            }
+            // On-video controls to jump between videos — shown only while the
+            // player controls are up (tap the video), then auto-hidden.
+            if player.showSkipControls {
+                HStack {
+                    if player.canGoBack {
+                        Button { player.playPrevious() } label: { skipOverlay("backward.end.fill") }
+                    }
+                    Spacer()
+                    if player.canGoNext {
+                        Button { player.playNext() } label: { skipOverlay("forward.end.fill") }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .transition(.opacity)
+            }
+            // Exit-fullscreen control, kept available while rotated.
+            if fullScreen {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button { setFullScreen(false) } label: {
+                            Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 40, height: 40)
+                                .background(.black.opacity(0.45), in: Circle())
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(10)
+            }
+        }
     }
 
     private func errorBox(_ err: String) -> some View {
@@ -174,7 +214,7 @@ struct VideoView: View {
 
     private func transport(_ v: VideoItem) -> some View {
         HStack {
-            Button { player.enterFullScreen() } label: {
+            Button { setFullScreen(true) } label: {
                 pill("Fullscreen", "arrow.up.left.and.arrow.down.right")
             }
             Spacer()

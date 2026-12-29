@@ -372,44 +372,20 @@ final class PlayerModel: NSObject {
         }
     }
 
-    /// Enter the system fullscreen player, forced to landscape.
-    func enterFullScreen() {
-        AppDelegate.orientationMask = .landscape
-        if let vc = controller {
-            let sel = NSSelectorFromString("enterFullScreenAnimated:completionHandler:")
-            if vc.responds(to: sel) { vc.perform(sel, with: true, with: nil) }
-        }
-        forceRotation(.landscapeRight)
-        // AVKit finishes presenting its own fullscreen view a beat later; re-apply
-        // the rotation then so it isn't reset back to portrait.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            self?.forceRotation(.landscapeRight)
-        }
-    }
-
     private func activeWindowScene() -> UIWindowScene? {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
     }
 
-    private func topViewController() -> UIViewController? {
-        guard let scene = activeWindowScene() else { return nil }
-        var top = scene.keyWindow?.rootViewController
-        while let presented = top?.presentedViewController { top = presented }
-        return top
-    }
-
-    /// Force the whole scene to rotate. `AppDelegate.orientationMask` must already
-    /// permit the target orientation, or the system refuses the request.
-    func forceRotation(_ orientation: UIInterfaceOrientationMask) {
+    /// Allow a set of orientations from now on, and optionally rotate there right now.
+    /// Forcing a rotation only works when the permitted set is narrowed (e.g. .landscape).
+    func setOrientation(allow mask: UIInterfaceOrientationMask, rotateTo request: UIInterfaceOrientationMask?) {
+        AppDelegate.orientationMask = mask
         guard let scene = activeWindowScene() else { return }
-        topViewController()?.setNeedsUpdateOfSupportedInterfaceOrientations()
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientation)) { _ in }
-    }
-
-    private func restorePortrait() {
-        AppDelegate.orientationMask = .allButUpsideDown
-        forceRotation(.portrait)
+        scene.windows.first?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        if let request {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: request)) { _ in }
+        }
     }
 
     func close() {
@@ -567,12 +543,6 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
 
     nonisolated func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ playerViewController: AVPlayerViewController) -> Bool {
         false
-    }
-
-    nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,
-                                          willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
-        // Restore free rotation and drop back to portrait when leaving fullscreen.
-        MainActor.assumeIsolated { restorePortrait() }
     }
 
     nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,

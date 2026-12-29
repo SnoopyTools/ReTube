@@ -69,9 +69,8 @@ struct ContentView: View {
                 .tabItem { Label("Library", systemImage: "books.vertical") }
         }
         .tint(.red)
-        .sheet(isPresented: $player.isPresented) {
+        .fullScreenCover(isPresented: $player.isPresented) {
             NavigationStack(path: $playerPath) { VideoView().withDestinations() }
-                .presentationDragIndicator(.visible)
                 .environment(AppStore.shared)
                 .environment(PlayerModel.shared)
                 .environment(DownloadManager.shared)
