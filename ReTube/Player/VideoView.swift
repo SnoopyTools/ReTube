@@ -66,6 +66,7 @@ struct VideoView: View {
                     if let err = player.error { errorBox(err) }
                     if let v = player.current {
                         header(v)
+                        transport(v)
                         actions(v)
                         if !player.segments.isEmpty { sponsorList }
                         if let d = player.info?.description, !d.isEmpty { description(d) }
@@ -126,6 +127,20 @@ struct VideoView: View {
                 }
             }
         }
+    }
+
+    private func transport(_ v: VideoItem) -> some View {
+        HStack(spacing: 8) {
+            Button { player.playPrevious() } label: { pill("Previous", "backward.end.fill") }
+                .disabled(!player.canGoBack)
+            Button { player.playNext() } label: { pill("Next", "forward.end.fill") }
+                .disabled(!player.canGoNext)
+            Spacer()
+            Button { player.enterFullScreen() } label: {
+                pill("Fullscreen", "arrow.up.left.and.arrow.down.right")
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private func actions(_ v: VideoItem) -> some View {

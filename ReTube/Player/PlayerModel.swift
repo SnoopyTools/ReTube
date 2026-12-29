@@ -23,10 +23,17 @@ final class PlayerModel: NSObject {
     var pipActive = false
 
     var queue: [VideoItem] = []
+    var backStack: [BackEntry] = []
     var segments: [SponsorSegment] = []
     var votes: VoteInfo?
     var myRating: String?
     var toast: String?
+
+    struct BackEntry { let video: VideoItem; let queue: [VideoItem] }
+
+    /// Can we jump to a previously watched video / the next queued one?
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoNext: Bool { !queue.isEmpty }
 
     var speed: Double = 1.0
     var quality: QualityChoice = .auto
@@ -89,10 +96,15 @@ final class PlayerModel: NSObject {
 
     // MARK: Loading
 
-    func play(_ video: VideoItem, queue: [VideoItem] = []) {
+    func play(_ video: VideoItem, queue: [VideoItem] = [], recordBack: Bool = true) {
         if current?.id == video.id, localFile == nil, player.currentItem != nil {
             isPresented = true
             return
+        }
+        // Remember what we're leaving so "Previous" can return to it.
+        if recordBack, let cur = current, cur.id != video.id {
+            backStack.append(BackEntry(video: cur, queue: self.queue))
+            if backStack.count > 50 { backStack.removeFirst(backStack.count - 50) }
         }
         saveProgress(force: true)
         current = video
@@ -332,10 +344,32 @@ final class PlayerModel: NSObject {
     }
 
     func playNext() {
-        guard !queue.isEmpty else { return }
-        let next = queue.removeFirst()
-        let rest = queue
-        play(next, queue: rest)
+        guard let next = queue.first else { return }
+        play(next, queue: Array(queue.dropFirst()))
+    }
+
+    /// Jump back to the video we were watching before this one.
+    func playPrevious() {
+        guard let entry = backStack.popLast() else { return }
+        play(entry.video, queue: entry.queue, recordBack: false)
+    }
+
+    /// Enter the system fullscreen player, rotated to landscape.
+    func enterFullScreen() {
+        if let vc = controller {
+            let sel = NSSelectorFromString("enterFullScreenAnimated:completionHandler:")
+            if vc.responds(to: sel) { vc.perform(sel, with: true, with: nil) }
+        }
+        requestOrientation(.landscapeRight)
+    }
+
+    private func activeWindowScene() -> UIWindowScene? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+    }
+
+    func requestOrientation(_ mask: UIInterfaceOrientationMask) {
+        activeWindowScene()?.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
     }
 
     func close() {
@@ -344,6 +378,7 @@ final class PlayerModel: NSObject {
         player.pause()
         player.replaceCurrentItem(with: nil)
         current = nil; info = nil; localFile = nil
+        queue = []; backStack = []
         isPresented = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
@@ -474,6 +509,10 @@ final class PlayerModel: NSObject {
             MainActor.assumeIsolated { self?.playNext() }
             return .success
         }
+        c.previousTrackCommand.addTarget { [weak self] _ in
+            MainActor.assumeIsolated { self?.playPrevious() }
+            return .success
+        }
     }
 }
 
@@ -488,6 +527,12 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
 
     nonisolated func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ playerViewController: AVPlayerViewController) -> Bool {
         false
+    }
+
+    nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,
+                                          willEndFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+        // Return to portrait when the user leaves fullscreen.
+        MainActor.assumeIsolated { requestOrientation(.portrait) }
     }
 
     nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,
