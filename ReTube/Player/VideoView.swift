@@ -19,6 +19,11 @@ struct PlayerSurface: UIViewControllerRepresentable {
         vc.entersFullScreenWhenPlaybackBegins = false
         vc.exitsFullScreenWhenPlaybackEnds = true
         vc.speeds = PlayerModel.speeds.map { AVPlaybackSpeed(rate: Float($0), localizedName: speedLabel($0)) }
+        // AVKit's own expand button opens a separate player that never rotates by itself.
+        // Hide it where possible; PlayerModel redirects it to our fullscreen otherwise.
+        if vc.responds(to: NSSelectorFromString("setAllowsEnteringFullScreen:")) {
+            vc.setValue(false, forKey: "allowsEnteringFullScreen")
+        }
         // A non-consuming tap lets us reveal our skip buttons in step with the
         // system controls without swallowing taps meant for AVKit.
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap))
@@ -54,14 +59,16 @@ struct VideoView: View {
     @Environment(GoogleAccount.self) private var account
     @Environment(\.dismiss) private var dismiss
     @State private var showDescription = false
-    @State private var fullScreen = false
     @State private var path = NavigationPath()
 
+    private var fullScreen: Bool { player.isFullScreen }
+
     var body: some View {
-        Group {
+        // A ZStack rather than a Group, so onDisappear belongs to the whole screen and
+        // can't fire (and undo the rotation) when the two layouts swap.
+        ZStack {
             if fullScreen {
-                // No NavigationStack here — a plain rotated full-screen video, as SnoopTV does.
-                playerPane.ignoresSafeArea()
+                sidewaysPlayer
             } else {
                 NavigationStack(path: $path) {
                     VStack(spacing: 0) {
@@ -96,18 +103,28 @@ struct VideoView: View {
             }
         }
         .statusBar(hidden: fullScreen)
+        .persistentSystemOverlays(fullScreen ? .hidden : .automatic)
         .animation(.easeInOut, value: player.toast)
         .animation(.easeInOut, value: player.showSkipControls)
         .onChange(of: player.current?.id) { path = NavigationPath() }
         .onDisappear {
-            if fullScreen { player.setOrientation(allow: .allButUpsideDown, rotateTo: .portrait) }
+            if fullScreen { player.setFullScreen(false) }
         }
     }
 
-    private func setFullScreen(_ on: Bool) {
-        fullScreen = on
-        player.setOrientation(allow: on ? .landscape : .allButUpsideDown,
-                              rotateTo: on ? .landscapeRight : .portrait)
+    /// Fills the screen in landscape. If the system hasn't rotated the window (it can refuse),
+    /// the space is still taller than wide, so the player itself is turned a quarter turn.
+    private var sidewaysPlayer: some View {
+        GeometryReader { geo in
+            let w = geo.size.width, h = geo.size.height
+            let turn = h > w
+            playerPane
+                .frame(width: turn ? h : w, height: turn ? w : h)
+                .rotationEffect(.degrees(turn ? 90 : 0))
+                .position(x: w / 2, y: h / 2)
+        }
+        .background(Color.black)
+        .ignoresSafeArea()
     }
 
     private var playerPane: some View {
@@ -143,12 +160,20 @@ struct VideoView: View {
                 .padding(.horizontal, 10)
                 .transition(.opacity)
             }
+            // Enter-fullscreen control on the video, shown along with the other controls.
+            if !fullScreen && player.showSkipControls {
+                Button { player.setFullScreen(true) } label: { skipOverlay("arrow.up.left.and.arrow.down.right") }
+                    .accessibilityLabel("Fullscreen")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(.trailing, 10).padding(.bottom, 44)
+                    .transition(.opacity)
+            }
             // Exit-fullscreen control, kept available while rotated.
             if fullScreen {
                 VStack {
                     HStack {
                         Spacer()
-                        Button { setFullScreen(false) } label: {
+                        Button { player.setFullScreen(false) } label: {
                             Image(systemName: "arrow.down.right.and.arrow.up.left")
                                 .font(.callout.weight(.semibold))
                                 .foregroundStyle(.white)
@@ -214,7 +239,7 @@ struct VideoView: View {
 
     private func transport(_ v: VideoItem) -> some View {
         HStack {
-            Button { setFullScreen(true) } label: {
+            Button { player.setFullScreen(true) } label: {
                 pill("Fullscreen", "arrow.up.left.and.arrow.down.right")
             }
             Spacer()

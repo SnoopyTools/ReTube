@@ -31,6 +31,8 @@ final class PlayerModel: NSObject {
     /// Whether the on-video prev/next buttons are shown — toggled by tapping the
     /// video, like the system skip controls, and auto-hidden after a few seconds.
     var showSkipControls = false
+    /// The landscape, screen-filling layout of the player.
+    var isFullScreen = false
 
     struct BackEntry { let video: VideoItem; let queue: [VideoItem] }
 
@@ -377,6 +379,12 @@ final class PlayerModel: NSObject {
         return scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
     }
 
+    func setFullScreen(_ on: Bool) {
+        guard isFullScreen != on else { return }
+        isFullScreen = on
+        setOrientation(allow: on ? .landscape : .allButUpsideDown, rotateTo: on ? .landscapeRight : .portrait)
+    }
+
     /// Allow a set of orientations from now on, and optionally rotate there right now.
     /// Forcing a rotation only works when the permitted set is narrowed (e.g. .landscape).
     func setOrientation(allow mask: UIInterfaceOrientationMask, rotateTo request: UIInterfaceOrientationMask?) {
@@ -543,6 +551,25 @@ extension PlayerModel: AVPlayerViewControllerDelegate {
 
     nonisolated func playerViewControllerShouldAutomaticallyDismissAtPictureInPictureStart(_ playerViewController: AVPlayerViewController) -> Bool {
         false
+    }
+
+    /// AVKit's own expand button was used: swap its fullscreen for ours, which goes landscape.
+    nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,
+                                          willBeginFullScreenPresentationWithAnimationCoordinator coordinator: UIViewControllerTransitionCoordinator) {
+        MainActor.assumeIsolated {
+            let wasPlaying = isPlaying
+            coordinator.animate(alongsideTransition: nil) { [weak self] context in
+                guard !context.isCancelled else { return }
+                MainActor.assumeIsolated {
+                    playerViewController.dismiss(animated: false) {
+                        MainActor.assumeIsolated {
+                            self?.setFullScreen(true)
+                            if wasPlaying { self?.player.play() }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     nonisolated func playerViewController(_ playerViewController: AVPlayerViewController,
