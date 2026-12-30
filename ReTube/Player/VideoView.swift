@@ -48,6 +48,31 @@ struct PlayerSurface: UIViewControllerRepresentable {
     }
 }
 
+/// Rewinds or fast-forwards for as long as it's held down.
+struct HoldToScanButton: View {
+    @Environment(PlayerModel.self) private var player
+    let forward: Bool
+    // Resets itself on release and also if the system cancels the touch, so winding can't get stuck on.
+    @GestureState private var held = false
+
+    var body: some View {
+        Image(systemName: forward ? "forward.fill" : "backward.fill")
+            .font(.title3.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: 44, height: 44)
+            .background(held ? Color.red.opacity(0.8) : Color.black.opacity(0.4), in: Circle())
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 0).updating($held) { _, state, _ in state = true })
+            .onChange(of: held) { _, down in
+                if down { player.beginScan(forward: forward) } else { player.endScan() }
+            }
+            .onDisappear { if held { player.endScan() } }
+            .accessibilityLabel(forward ? "Fast forward" : "Rewind")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { player.seek(by: forward ? 10 : -10) }
+    }
+}
+
 func speedLabel(_ s: Double) -> String {
     s == floor(s) ? "\(Int(s))×" : "\(s)×".replacingOccurrences(of: "0.", with: ".")
 }
@@ -148,17 +173,32 @@ struct VideoView: View {
             // On-video controls to jump between videos — shown only while the
             // player controls are up (tap the video), then auto-hidden.
             if player.showSkipControls {
+                // Hold-to-wind buttons sit just above them.
                 HStack {
-                    if player.canGoBack {
+                    VStack(spacing: 8) {
+                        HoldToScanButton(forward: false)
                         Button { player.playPrevious() } label: { skipOverlay("backward.end.fill") }
+                            .opacity(player.canGoBack ? 1 : 0).disabled(!player.canGoBack)
+                        Color.clear.frame(width: 44, height: 44).allowsHitTesting(false)
                     }
                     Spacer()
-                    if player.canGoNext {
+                    VStack(spacing: 8) {
+                        HoldToScanButton(forward: true)
                         Button { player.playNext() } label: { skipOverlay("forward.end.fill") }
+                            .opacity(player.canGoNext ? 1 : 0).disabled(!player.canGoNext)
+                        Color.clear.frame(width: 44, height: 44).allowsHitTesting(false)
                     }
                 }
                 .padding(.horizontal, 10)
                 .transition(.opacity)
+            }
+            if let t = player.scanTime {
+                Label(formatDuration(t), systemImage: player.scanForward ? "forward.fill" : "backward.fill")
+                    .font(.title3.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.black.opacity(0.7), in: Capsule())
+                    .allowsHitTesting(false)
             }
             // Enter-fullscreen control on the video, shown along with the other controls.
             if !fullScreen && player.showSkipControls {

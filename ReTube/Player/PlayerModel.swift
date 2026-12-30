@@ -31,6 +31,9 @@ final class PlayerModel: NSObject {
     /// Whether the on-video prev/next buttons are shown — toggled by tapping the
     /// video, like the system skip controls, and auto-hidden after a few seconds.
     var showSkipControls = false
+    /// Where a held rewind/fast-forward button has got to, or nil when neither is held.
+    var scanTime: Double?
+    var scanForward = true
     /// The landscape, screen-filling layout of the player.
     var isFullScreen = false
 
@@ -117,6 +120,7 @@ final class PlayerModel: NSObject {
         info = nil; localFile = nil; error = nil
         segments = []; votes = nil; myRating = nil; lastSkipped = nil
         currentTime = 0; duration = 0
+        cancelScan()
         showSkipControls = false; skipControlsTask?.cancel()
         triedSources = []; failures = []
         quality = preferredQuality
@@ -177,6 +181,7 @@ final class PlayerModel: NSObject {
 
     func playLocal(_ d: DownloadItem) {
         guard let url = d.fileURL else { return }
+        cancelScan()
         saveProgress(force: true)
         let v = VideoItem(id: d.videoId, title: d.title, author: d.author, channelId: d.channelId)
         current = v; info = nil; localFile = url; error = nil; queue = []
@@ -318,6 +323,62 @@ final class PlayerModel: NSObject {
         }
     }
 
+    @ObservationIgnored private var scanTask: Task<Void, Never>?
+    @ObservationIgnored private var scanWasPlaying = false
+    @ObservationIgnored private var scanSeeking = false
+
+    /// Start winding through the video. Keeps going, faster the longer it's held, until endScan().
+    func beginScan(forward: Bool) {
+        guard scanTime == nil, player.currentItem != nil else { return }
+        let now = player.currentTime().seconds
+        guard now.isFinite else { return }
+        skipControlsTask?.cancel()          // keep the buttons up while one is held
+        scanWasPlaying = player.timeControlStatus != .paused
+        scanForward = forward
+        scanTime = now
+        scanSeeking = false
+        player.pause()
+        scanTask = Task { [weak self] in
+            var held = 0.0
+            while !Task.isCancelled {
+                guard let self, let at = self.scanTime else { return }
+                let timesSpeed = held < 2 ? 10.0 : held < 5 ? 20.0 : 40.0
+                var t = max(0, at + (forward ? 1 : -1) * timesSpeed * 0.25)
+                if self.duration > 0 { t = min(t, max(0, self.duration - 1)) }
+                self.scanTime = t
+                self.showScanFrame(at: t)
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                held += 0.25
+            }
+        }
+    }
+
+    /// Show the picture near `t`. Skipped while the last one is still loading, so seeks don't pile up.
+    private func showScanFrame(at t: Double) {
+        guard !scanSeeking else { return }
+        scanSeeking = true
+        let slack = CMTime(seconds: 1.5, preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: t, preferredTimescale: 600), toleranceBefore: slack, toleranceAfter: slack) { [weak self] _ in
+            Task { @MainActor in self?.scanSeeking = false }
+        }
+    }
+
+    /// The button was let go: settle on the exact spot and carry on as before.
+    func endScan() {
+        guard let t = scanTime else { return }
+        cancelScan()
+        currentTime = t
+        seek(to: t)
+        if scanWasPlaying { player.play(); player.rate = Float(speed) }
+        scheduleSkipControlsHide()
+    }
+
+    private func cancelScan() {
+        scanTask?.cancel()
+        scanTask = nil
+        scanTime = nil
+    }
+
     func setSpeed(_ s: Double) {
         speed = s
         player.defaultRate = Float(s)
@@ -365,6 +426,10 @@ final class PlayerModel: NSObject {
     /// Reveal/hide the on-video skip buttons (called when the video is tapped).
     func toggleSkipControls() {
         showSkipControls.toggle()
+        scheduleSkipControlsHide()
+    }
+
+    private func scheduleSkipControlsHide() {
         skipControlsTask?.cancel()
         if showSkipControls {
             skipControlsTask = Task { [weak self] in
@@ -397,6 +462,7 @@ final class PlayerModel: NSObject {
     }
 
     func close() {
+        cancelScan()
         saveProgress(force: true)
         loadToken = UUID()
         player.pause()
@@ -419,6 +485,7 @@ final class PlayerModel: NSObject {
     // MARK: Tick: SponsorBlock + progress
 
     private func tick(_ t: Double) {
+        guard scanTime == nil else { return }   // don't skip sponsors or save progress mid-wind
         guard t.isFinite else { return }
         currentTime = t
         if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
